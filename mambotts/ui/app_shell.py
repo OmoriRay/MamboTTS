@@ -92,6 +92,7 @@ from mambotts.domain.models import (
 )
 from mambotts.domain.naming import (
     _known_desktop,
+    auto_export_filename,
     ensure_wav_suffix,
     filename_from_text,
     is_reserved_windows_name,
@@ -819,7 +820,7 @@ class MamboStudioWindow(QMainWindow):
         self.name_input = QLineEdit(self.cfg.name)
         self.name_input.setObjectName("CleanInput")
         self.name_input.setFixedHeight(INPUT_H)
-        self.name_input.setPlaceholderText("留空按首句自动命名")
+        self.name_input.setPlaceholderText("留空自动命名（文本_角色_时间）")
         self.name_input.textChanged.connect(self._update_output_summary)
         self.name_input.editingFinished.connect(self._schedule_save)
         self.name_input.editingFinished.connect(self._update_output_summary)
@@ -1968,11 +1969,13 @@ class MamboStudioWindow(QMainWindow):
     def _build_job_params(self, text: str) -> dict:
         out_dir = self._resolve_or_prepare_output_dir(create=True)
         custom = self.name_input.text().strip()
+        preset = self._selected_voice_preset()
         if custom:
             stem = custom[:-4] if custom.lower().endswith(".wav") else custom
             basename = ensure_wav_suffix(sanitize_stem(stem) or "mambo")
         else:
-            basename = filename_from_text(self._first_script_line(text))
+            voice_label = "曼波" if preset.id == "mambo:default" else (preset.character or preset.display_name)
+            basename = auto_export_filename(self._first_script_line(text), voice_label)
         save_path = unique_path(os.path.join(out_dir, basename))
         return {
             "text": text,

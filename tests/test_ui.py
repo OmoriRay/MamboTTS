@@ -1399,6 +1399,10 @@ class TestMultiVoiceUI(unittest.TestCase):
                 self.assertEqual(window.cfg.voice_id, "custom:小栗帽")
                 params = window._build_job_params("你好世界")
                 self.assertEqual(params["voice_id"], "custom:小栗帽")
+                self.assertRegex(
+                    os.path.basename(params["save_path"]),
+                    r"^你好世界_小栗帽_\d{8}_\d{6}\.wav$",
+                )
 
                 # Refresh picks up newly added folder
                 teio = os.path.join(models, "东海帝王")

@@ -5,6 +5,7 @@ Pure Python stdlib module.
 
 from __future__ import annotations
 
+from datetime import datetime
 import os
 
 # Windows-forbidden filename characters plus all ASCII control chars (0x00-0x1F).
@@ -29,6 +30,7 @@ __all__ = [
     "is_reserved_windows_name",
     "sanitize_stem",
     "filename_from_text",
+    "auto_export_filename",
     "ensure_wav_suffix",
     "unique_path",
     "resolve_output_dir",
@@ -61,6 +63,21 @@ def filename_from_text(text: str, max_prefix: int = 20) -> str:
     """Derive ``<stem>.wav`` from the leading slice of ``text``."""
     prefix = (text or "").strip()[:max_prefix]
     return f"{sanitize_stem(prefix)}.wav"
+
+
+def auto_export_filename(
+    text: str,
+    voice_name: str = "曼波",
+    *,
+    timestamp: datetime | None = None,
+    max_prefix: int = 12,
+) -> str:
+    """Build ``<text_prefix>_<voice>_<YYYYMMDD_HHMMSS>.wav`` for auto-named exports."""
+    raw_prefix = (text or "").strip()[:max_prefix]
+    text_part = sanitize_stem(raw_prefix)
+    voice_part = sanitize_stem((voice_name or "").strip() or "曼波")
+    ts = (timestamp or datetime.now()).strftime("%Y%m%d_%H%M%S")
+    return f"{sanitize_stem(f'{text_part}_{voice_part}_{ts}')}.wav"
 
 
 def ensure_wav_suffix(name: str) -> str:

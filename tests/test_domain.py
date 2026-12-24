@@ -995,6 +995,18 @@ class TestMultiVoiceDiscovery(unittest.TestCase):
             self.assertTrue(voices[0].sovits_model.endswith("s2Gv5turbo.pth"))
             self.assertEqual(voices[0].ref_text, "我叫小栗帽，请多指教。")
 
+    def test_auto_export_filename_includes_short_text_voice_and_timestamp(self):
+        from datetime import datetime
+        from mambotts.domain.naming import auto_export_filename
+
+        ts = datetime(2026, 12, 24, 23, 50, 16)
+        name = auto_export_filename(
+            "老屋离我愈远了；故乡的山水也都渐渐远离了我",
+            "小栗帽",
+            timestamp=ts,
+        )
+        self.assertEqual(name, "老屋离我愈远了；故乡的山_小栗帽_20261224_235016.wav")
+
 
 if __name__ == "__main__":
     unittest.main()
