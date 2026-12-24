@@ -908,5 +908,67 @@ class TestDomainAuditRegressions(unittest.TestCase):
             self.assertNotEqual(k_after_gpt, s1.cache_key(preset))
 
 
+class TestMultiVoiceDiscovery(unittest.TestCase):
+    def test_scan_builtin_and_custom_folders_without_renaming(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            models = os.path.join(tmp, "models")
+            os.makedirs(models, exist_ok=True)
+            for name in ("manbo-e10.ckpt", "manbo_e8_s168.pth", "refer.wav"):
+                with open(os.path.join(models, name), "wb") as fh:
+                    fh.write(b"x")
+
+            oguri = os.path.join(models, "小栗帽")
+            os.makedirs(oguri, exist_ok=True)
+            for name in ("oguri-v5.ckpt", "oguri_e12.pth", "sample.wav"):
+                with open(os.path.join(oguri, name), "wb") as fh:
+                    fh.write(b"y")
+            with open(os.path.join(oguri, "sample.txt"), "w", encoding="utf-8") as fh:
+                fh.write("肚子饿了，想吃胡萝卜汉堡排。")
+
+            # Incomplete folder should be safely ignored
+            broken = os.path.join(models, "不完整角色")
+            os.makedirs(broken, exist_ok=True)
+            with open(os.path.join(broken, "only.pth"), "wb") as fh:
+                fh.write(b"z")
+
+            repo = VoiceRepository(tmp)
+            voices = repo.scan()
+            self.assertEqual([v.id for v in voices], ["mambo:default", "custom:小栗帽"])
+            self.assertEqual(voices[0].display_name, "曼波（默认）")
+            self.assertEqual(voices[1].display_name, "小栗帽")
+            self.assertEqual(voices[1].ref_text, "肚子饿了，想吃胡萝卜汉堡排。")
+            self.assertTrue(voices[1].gpt_model.endswith("oguri-v5.ckpt"))
+            self.assertTrue(voices[1].sovits_model.endswith("oguri_e12.pth"))
+            self.assertTrue(voices[1].ref_wav.endswith("sample.wav"))
+
+            # Lookup by id, name, and graceful fallback when missing
+            self.assertEqual(repo.get("custom:小栗帽").id, "custom:小栗帽")
+            self.assertEqual(repo.get("小栗帽").id, "custom:小栗帽")
+            self.assertEqual(repo.get("custom:deleted").id, "mambo:default")
+
+            # Cache key must differ across voices for identical text
+            spec = SegmentSpec(index=0, text="你好")
+            self.assertNotEqual(spec.cache_key(voices[0]), spec.cache_key(voices[1]))
+
+    def test_custom_only_models_dir_counts_as_ready_and_config_persists_voice(self):
+        from mambotts.domain.voice_repo import check_models_ready
+
+        with tempfile.TemporaryDirectory() as tmp:
+            char_dir = os.path.join(tmp, "models", "TokaiTeio")
+            os.makedirs(char_dir, exist_ok=True)
+            for name in ("teio.ckpt", "teio.pth", "refer.wav"):
+                with open(os.path.join(char_dir, name), "wb") as fh:
+                    fh.write(b"a")
+            ready, missing = check_models_ready(tmp)
+            self.assertTrue(ready)
+            self.assertEqual(missing, [])
+
+            cfg_path = os.path.join(tmp, "config.json")
+            cfg = AppConfig(voice_id="custom:TokaiTeio")
+            ConfigRepository.save(cfg_path, cfg)
+            reloaded = ConfigRepository.load(cfg_path)
+            self.assertEqual(reloaded.voice_id, "custom:TokaiTeio")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1372,5 +1372,44 @@ class TestProposalCLayoutContracts(UIBaseCase):
             window._synth_worker = None
 
 
+class TestMultiVoiceUI(unittest.TestCase):
+    def test_voice_combo_lists_and_switches_custom_voice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            models = os.path.join(tmp, "models")
+            os.makedirs(models, exist_ok=True)
+            for name in ("manbo-e10.ckpt", "manbo_e8_s168.pth", "refer.wav"):
+                with open(os.path.join(models, name), "wb") as fh:
+                    fh.write(b"m")
+            oguri = os.path.join(models, "小栗帽")
+            os.makedirs(oguri, exist_ok=True)
+            for name in ("oguri.ckpt", "oguri.pth", "refer.wav"):
+                with open(os.path.join(oguri, name), "wb") as fh:
+                    fh.write(b"o")
+
+            with mock.patch("mambotts.ui.app_shell.is_engine_installed", return_value=True):
+                window = MamboStudioWindow(base_dir=tmp, auto_start_engine=False)
+                self.addCleanup(window.close)
+                self.assertEqual(window.voice_combo.count(), 2)
+                self.assertEqual(window.voice_combo.itemText(0), "曼波（默认）")
+                self.assertEqual(window.voice_combo.itemText(1), "小栗帽")
+
+                # Switching voice while offline updates config & job params without crashing
+                window.voice_combo.setCurrentIndex(1)
+                self.assertEqual(window._selected_voice_id(), "custom:小栗帽")
+                self.assertEqual(window.cfg.voice_id, "custom:小栗帽")
+                params = window._build_job_params("你好世界")
+                self.assertEqual(params["voice_id"], "custom:小栗帽")
+
+                # Refresh picks up newly added folder
+                teio = os.path.join(models, "东海帝王")
+                os.makedirs(teio, exist_ok=True)
+                for name in ("teio.ckpt", "teio.pth", "refer.wav"):
+                    with open(os.path.join(teio, name), "wb") as fh:
+                        fh.write(b"t")
+                window._on_refresh_voices()
+                self.assertEqual(window.voice_combo.count(), 3)
+                self.assertEqual(window._selected_voice_id(), "custom:小栗帽")
+
+
 if __name__ == "__main__":
     unittest.main()

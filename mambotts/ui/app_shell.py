@@ -104,7 +104,11 @@ from mambotts.domain.storage_repo import (
     remove_quiet,
     replace_with_retry,
 )
-from mambotts.domain.voice_repo import REQUIRED_MODEL_FILES, VoiceRepository
+from mambotts.domain.voice_repo import (
+    REQUIRED_MODEL_FILES,
+    VoiceRepository,
+    check_models_ready,
+)
 from mambotts.infra.engine_mgr import (
     EngineSupervisor,
     append_engine_log,
@@ -307,6 +311,7 @@ class MamboStudioWindow(QMainWindow):
     _engine_line = Signal(str)
     _play_copy_done = Signal(int, str, str)
     _history_save_done = Signal(bool, str, str)
+    _voice_switch_done = Signal(int, bool, str, str)
 
     def __init__(
         self,
@@ -400,6 +405,9 @@ class MamboStudioWindow(QMainWindow):
         self._probe_preserve_gen = 0
         self._synth_started_mono = 0.0
         self._synth_stage_text = ""
+        self._voice_switch_gen = 0
+        self._voice_switching = False
+        self._voices = []
 
         # ---- engine stack ----
         self.supervisor = EngineSupervisor(
@@ -429,6 +437,7 @@ class MamboStudioWindow(QMainWindow):
         self._engine_line.connect(self._on_engine_line)
         self._play_copy_done.connect(self._on_play_copy_done)
         self._history_save_done.connect(self._on_history_save_done)
+        self._voice_switch_done.connect(self._on_voice_switch_done)
 
         # ---- history ----
         self._history_records = HistoryRepository.load(
@@ -599,16 +608,14 @@ class MamboStudioWindow(QMainWindow):
         return list(REQUIRED_MODEL_FILES)
 
     def _check_model_files(self) -> None:
-        missing = [
-            name
-            for name in self._model_files()
-            if not os.path.isfile(os.path.join(self.voice_repo.models_dir, name))
-        ]
-        if not missing:
+        ready, missing = check_models_ready(self._base_dir)
+        if getattr(self, "voice_combo", None) is not None:
+            self._populate_voices(preserve_selection=True)
+        if ready:
             self.model_banner.hide()
             return
         self.model_banner_text.setText(
-            "缺少曼波音色模型：" + "、".join(missing) + "，请放入 models 目录后再合成。"
+            "缺少曼波音色模型：" + "、".join(missing) + "，请放入 models/（或 models/<角色名>/）目录后再合成。"
         )
         self.model_banner_text.setToolTip(self.voice_repo.models_dir)
         self.model_banner.show()
@@ -836,8 +843,46 @@ class MamboStudioWindow(QMainWindow):
         synth_well.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
         self.synth_well = synth_well
         synth_col = QVBoxLayout(synth_well)
-        synth_col.setContentsMargins(SP_MD, 10, SP_MD, 10)
-        synth_col.setSpacing(6)
+        synth_col.setContentsMargins(SP_MD, 6, SP_MD, 6)
+        synth_col.setSpacing(4)
+
+        voice_row = QHBoxLayout()
+        voice_row.setContentsMargins(0, 0, 0, 0)
+        voice_row.setSpacing(6)
+
+        self.voice_title = QLabel("角色")
+        self.voice_title.setObjectName("MutedBody")
+        voice_row.addWidget(self.voice_title)
+
+        self.voice_combo = QComboBox()
+        self.voice_combo.setMinimumWidth(140)
+        self.voice_combo.setFixedHeight(24)
+        self.voice_combo.setStyleSheet("QComboBox { min-height: 22px; padding: 0 8px; }")
+        self.voice_combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.voice_combo.setToolTip("自动扫描 models/ 与 models/<角色名>/ 下的 GPT-SoVITS 音色模型")
+        self.voice_combo.currentIndexChanged.connect(self._on_voice_changed)
+        voice_row.addWidget(self.voice_combo, 1)
+
+        self.btn_refresh_voices = QPushButton("刷新")
+        self.btn_refresh_voices.setObjectName("SoftBtn")
+        self.btn_refresh_voices.setFixedHeight(24)
+        self.btn_refresh_voices.setStyleSheet("QPushButton { min-height: 22px; padding: 0 8px; }")
+        self.btn_refresh_voices.setCursor(Qt.PointingHandCursor)
+        self.btn_refresh_voices.setToolTip("重新扫描 models/ 目录中的角色模型")
+        self.btn_refresh_voices.clicked.connect(self._on_refresh_voices)
+        voice_row.addWidget(self.btn_refresh_voices)
+
+        self.btn_voice_dir = QPushButton("模型目录")
+        self.btn_voice_dir.setObjectName("SoftBtn")
+        self.btn_voice_dir.setFixedHeight(24)
+        self.btn_voice_dir.setStyleSheet("QPushButton { min-height: 22px; padding: 0 8px; }")
+        self.btn_voice_dir.setCursor(Qt.PointingHandCursor)
+        self.btn_voice_dir.setToolTip("打开 models/ 文件夹（新建子文件夹放入 .ckpt/.pth/参考音频即可）")
+        self.btn_voice_dir.clicked.connect(self._open_models_dir)
+        voice_row.addWidget(self.btn_voice_dir)
+
+        synth_col.addLayout(voice_row)
+        self._populate_voices(preserve_selection=False)
 
         param_row = QHBoxLayout()
         param_row.setContentsMargins(0, 0, 0, 0)
@@ -1842,6 +1887,10 @@ class MamboStudioWindow(QMainWindow):
         self._set_engine_label("引擎在线")
         self.btn_engine_retry.setVisible(False)
         self._heartbeat_timer.setInterval(_HEARTBEAT_ONLINE_MS)
+        if first_online:
+            preset = self._selected_voice_preset()
+            if preset is not None and preset.id != "mambo:default":
+                self._trigger_voice_hot_switch(preset)
 
     def _set_engine_offline(self, *, preserve_status: bool = False) -> None:
         self._engine_online = False
@@ -1937,6 +1986,7 @@ class MamboStudioWindow(QMainWindow):
             "trim_silence": self.cfg.trim_silence,
             "normalize_audio": self.cfg.normalize_audio,
             "use_cache": True,
+            "voice_id": self._selected_voice_id(),
         }
 
     def _launch_worker(self, params: dict, status_text: str) -> None:
@@ -1976,6 +2026,9 @@ class MamboStudioWindow(QMainWindow):
 
     def _start_synthesis(self) -> None:
         if self._synth_worker is not None and self._synth_worker.is_alive():
+            return
+        if self._voice_switching:
+            self._set_status("正在切换模型，请稍候…", "busy")
             return
         text = self.script_editor.text_input.toPlainText()
         if not text.strip():
@@ -2183,6 +2236,8 @@ class MamboStudioWindow(QMainWindow):
             self.name_input,
             self.path_input,
             self.btn_browse,
+            self.voice_combo,
+            self.btn_refresh_voices,
             self.speed_slider,
             self.btn_generate,
             self.api_input,
@@ -2397,6 +2452,7 @@ class MamboStudioWindow(QMainWindow):
             time=datetime.now().strftime("%Y-%m-%d %H:%M"),
             duration=result.duration_sec,
             srt_path=result.srt_path,
+            voice_id=str(params.get("voice_id") or "mambo:default"),
             speed=float(params.get("speed", 1.0)),
         )
         self._history_records.insert(0, record)
@@ -2581,10 +2637,119 @@ class MamboStudioWindow(QMainWindow):
         cfg.name = self.name_input.text().strip()
         cfg.export_srt = self.chk_export_srt.isChecked()
         cfg.log_visible = self.btn_toggle_log.isChecked()
+        cfg.voice_id = self._selected_voice_id()
         try:
             ConfigRepository.save(self._config_path, cfg)
         except OSError as exc:
             self._log("warn", f"配置保存失败：{exc}")
+
+    # ------------------------------------------------------------------
+    # Multi-voice selection & hot switching
+    # ------------------------------------------------------------------
+
+    def _populate_voices(self, *, preserve_selection: bool = True) -> None:
+        combo = getattr(self, "voice_combo", None)
+        if combo is None:
+            return
+        previous_id = (
+            self._selected_voice_id()
+            if preserve_selection and combo.count() > 0
+            else (self.cfg.voice_id or "mambo:default")
+        )
+        voices = self.voice_repo.scan()
+        self._voices = voices
+        with QSignalBlocker(combo):
+            combo.clear()
+            for preset in voices:
+                combo.addItem(preset.display_name, preset.id)
+                idx = combo.count() - 1
+                combo.setItemData(
+                    idx,
+                    f"GPT: {os.path.basename(preset.gpt_model)}\n"
+                    f"SoVITS: {os.path.basename(preset.sovits_model)}\n"
+                    f"参考音频: {os.path.basename(preset.ref_wav)}",
+                    Qt.ToolTipRole,
+                )
+            target_idx = 0
+            for idx, preset in enumerate(voices):
+                if preset.id == previous_id:
+                    target_idx = idx
+                    break
+            combo.setCurrentIndex(target_idx)
+        resolved_id = self._selected_voice_id()
+        if self.cfg.voice_id != resolved_id:
+            self.cfg.voice_id = resolved_id
+
+    def _selected_voice_id(self) -> str:
+        combo = getattr(self, "voice_combo", None)
+        if combo is not None and combo.currentIndex() >= 0:
+            data = combo.currentData()
+            if isinstance(data, str) and data.strip():
+                return data.strip()
+        return self.cfg.voice_id or "mambo:default"
+
+    def _selected_voice_preset(self):
+        return self.voice_repo.get(self._selected_voice_id())
+
+    def _on_refresh_voices(self) -> None:
+        if self._synth_worker is not None and self._synth_worker.is_alive():
+            return
+        before_id = self._selected_voice_id()
+        self._check_model_files()
+        after_preset = self._selected_voice_preset()
+        count = len(self._voices)
+        self._log("info", f"已重新扫描模型目录，共发现 {count} 个可用角色模型。")
+        if after_preset.id != before_id and self._engine_online:
+            self._trigger_voice_hot_switch(after_preset)
+        else:
+            self._set_status(f"已刷新模型列表（共 {count} 个）", "ok")
+
+    def _on_voice_changed(self, _index: int) -> None:
+        if self._synth_worker is not None and self._synth_worker.is_alive():
+            return
+        preset = self._selected_voice_preset()
+        self.cfg.voice_id = preset.id
+        self._schedule_save()
+        if self._engine_online:
+            self._trigger_voice_hot_switch(preset)
+        else:
+            self._log("info", f"已选择角色：{preset.display_name}（引擎上线后将自动加载）")
+
+    def _trigger_voice_hot_switch(self, preset) -> None:
+        if self._closing or not self._engine_online:
+            return
+        self._voice_switch_gen += 1
+        gen = self._voice_switch_gen
+        self._voice_switching = True
+        label = preset.display_name
+        url = self._current_api_url()
+        self.voice_combo.setEnabled(False)
+        self.btn_refresh_voices.setEnabled(False)
+        self._set_status(f"正在切换模型：{label}…", "busy")
+
+        def work() -> None:
+            ok, msg = self.gsv_client.switch_model_if_needed(
+                preset.gpt_model, preset.sovits_model, api_url=url
+            )
+            _safe_emit(self._voice_switch_done, gen, ok, msg, label)
+
+        threading.Thread(
+            target=work, daemon=True, name="mambo-voice-switch"
+        ).start()
+
+    def _on_voice_switch_done(self, gen: int, ok: bool, message: str, label: str) -> None:
+        if self._closing or gen != self._voice_switch_gen:
+            return
+        self._voice_switching = False
+        busy = self._synth_worker is not None and self._synth_worker.is_alive()
+        self.voice_combo.setEnabled(not busy)
+        self.btn_refresh_voices.setEnabled(not busy)
+        if ok:
+            self._set_status(f"当前角色：{label}", "ok")
+            self._log("info", f"已切换角色模型：{label}")
+        else:
+            self._set_status(f"切换模型失败：{label}", "error")
+            self._log("error", f"切换角色模型失败（{label}）：{message}")
 
     def _on_speed_changed(self, value: int) -> None:
         snapped = int(round(value / 5.0)) * 5

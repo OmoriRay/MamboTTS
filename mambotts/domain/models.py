@@ -145,7 +145,7 @@ def _as_str(value: Any, default: str) -> str:
 
 @dataclass
 class VoicePreset:
-    """Reference audio + weights for the one built-in Mambo voice."""
+    """Reference audio + weights for a synthesizable voice preset."""
 
     id: str
     character: str
@@ -155,6 +155,12 @@ class VoicePreset:
     ref_lang: str = "zh"
     gpt_model: str = ""
     sovits_model: str = ""
+
+    @property
+    def display_name(self) -> str:
+        if self.id == "mambo:default":
+            return "曼波（默认）"
+        return self.character or self.id
 
 
 @dataclass
@@ -232,6 +238,7 @@ class AppConfig:
     normalize_audio: bool = True
     minimize_to_tray: bool = False
     log_visible: bool = False
+    voice_id: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -247,6 +254,7 @@ class AppConfig:
             "normalize_audio": self.normalize_audio,
             "minimize_to_tray": self.minimize_to_tray,
             "log_visible": self.log_visible,
+            "voice_id": self.voice_id,
         }
         for key, value in self.extra.items():
             payload.setdefault(key, value)
@@ -273,6 +281,7 @@ class AppConfig:
         cfg.normalize_audio = _as_bool(data.get("normalize_audio"), cfg.normalize_audio)
         cfg.minimize_to_tray = _as_bool(data.get("minimize_to_tray"), cfg.minimize_to_tray)
         cfg.log_visible = _as_bool(data.get("log_visible"), cfg.log_visible)
+        cfg.voice_id = _as_str(data.get("voice_id"), cfg.voice_id).strip()
         return cfg
 
 

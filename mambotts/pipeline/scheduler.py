@@ -354,6 +354,7 @@ class SynthesisPipeline:
         use_cache: bool = True,
         cancel_event: threading.Event | None = None,
         progress_cb: Callable[[int, int, str], None] | None = None,
+        voice_id: str = "mambo:default",
     ) -> SynthesisJobResult:
         """Synthesize ``text`` to ``save_path`` (and optional ``.srt``).
 
@@ -379,11 +380,12 @@ class SynthesisPipeline:
                 return SynthesisJobResult(success=False, message="没有可朗读的文本内容。")
             seg_texts = _split_safe_segments(cleaned)
             clamped_speed = _clamp_speed(speed)
+            resolved_voice_id = (voice_id or "").strip() or "mambo:default"
             specs = [
                 SegmentSpec(
                     index=idx,
                     text=seg_text,
-                    voice_id="mambo:default",
+                    voice_id=resolved_voice_id,
                     speed=clamped_speed,
                     lang="zh",
                 )

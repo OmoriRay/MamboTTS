@@ -193,6 +193,7 @@ def _cmd_synth(args) -> int:
         trim_silence=not args.no_trim,
         normalize_audio=not args.no_normalize,
         use_cache=not args.no_cache,
+        voice_id=getattr(args, "voice", None) or "mambo:default",
     )
     if args.json:
         print(json.dumps(dataclasses.asdict(result), ensure_ascii=False, indent=2))
@@ -288,6 +289,7 @@ def _cmd_batch(args) -> int:
         trim_silence=not args.no_trim,
         normalize_audio=not args.no_normalize,
         use_cache=not args.no_cache,
+        voice_id=getattr(args, "voice", None) or "mambo:default",
     )
     if not result.success:
         if args.json:
@@ -562,6 +564,7 @@ def _cmd_engine_install(args) -> int:
 
 def _add_common_synth_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--speed", type=float, default=1.0, help=f"语速 {SPEED_MIN}~{SPEED_MAX}")
+    parser.add_argument("--voice", default=None, help="音色/角色 ID 或文件夹名称（默认使用 models/ 内置音色）")
     parser.add_argument("--srt", action="store_true", help="同步导出 .srt 字幕")
     parser.add_argument("--no-trim", action="store_true", help="禁用静音修剪")
     parser.add_argument("--no-normalize", action="store_true", help="禁用峰值归一化")
