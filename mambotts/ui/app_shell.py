@@ -36,6 +36,7 @@ from PySide6.QtCore import (
     QPoint,
     QPropertyAnimation,
     QSignalBlocker,
+    QSize,
     Qt,
     QTimer,
     QUrl,
@@ -855,31 +856,27 @@ class MamboStudioWindow(QMainWindow):
         voice_row.addWidget(self.voice_title)
 
         self.voice_combo = QComboBox()
+        self.voice_combo.setObjectName("CleanCombo")
         self.voice_combo.setMinimumWidth(140)
-        self.voice_combo.setFixedHeight(24)
-        self.voice_combo.setStyleSheet("QComboBox { min-height: 22px; padding: 0 8px; }")
+        self.voice_combo.setFixedHeight(26)
         self.voice_combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.voice_combo.setToolTip("自动扫描 models/ 与 models/<角色名>/ 下的 GPT-SoVITS 音色模型")
         self.voice_combo.currentIndexChanged.connect(self._on_voice_changed)
         voice_row.addWidget(self.voice_combo, 1)
 
-        self.btn_refresh_voices = QPushButton("刷新")
-        self.btn_refresh_voices.setObjectName("SoftBtn")
-        self.btn_refresh_voices.setFixedHeight(24)
-        self.btn_refresh_voices.setStyleSheet("QPushButton { min-height: 22px; padding: 0 8px; }")
+        self.btn_refresh_voices = QPushButton()
+        self.btn_refresh_voices.setObjectName("OutlineBtn")
+        self.btn_refresh_voices.setFixedSize(26, 26)
+        self.btn_refresh_voices.setIcon(
+            stateful_icon(
+                "refresh", THEME["muted"], THEME["text"], THEME["disabled"], size=14
+            )
+        )
+        self.btn_refresh_voices.setIconSize(QSize(14, 14))
         self.btn_refresh_voices.setCursor(Qt.PointingHandCursor)
         self.btn_refresh_voices.setToolTip("重新扫描 models/ 目录中的角色模型")
         self.btn_refresh_voices.clicked.connect(self._on_refresh_voices)
         voice_row.addWidget(self.btn_refresh_voices)
-
-        self.btn_voice_dir = QPushButton("模型目录")
-        self.btn_voice_dir.setObjectName("SoftBtn")
-        self.btn_voice_dir.setFixedHeight(24)
-        self.btn_voice_dir.setStyleSheet("QPushButton { min-height: 22px; padding: 0 8px; }")
-        self.btn_voice_dir.setCursor(Qt.PointingHandCursor)
-        self.btn_voice_dir.setToolTip("打开 models/ 文件夹（新建子文件夹放入 .ckpt/.pth/参考音频即可）")
-        self.btn_voice_dir.clicked.connect(self._open_models_dir)
-        voice_row.addWidget(self.btn_voice_dir)
 
         synth_col.addLayout(voice_row)
         self._populate_voices(preserve_selection=False)

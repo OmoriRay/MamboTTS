@@ -33,6 +33,7 @@ _ICONS: dict[str, tuple[str, bool]] = {
     "pause": ('<path d="M9 5.5v13M15 5.5v13"/>', False),
     "settings": ('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>', False),
     "folder": ('<path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2h7.4a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>', False),
+    "refresh": ('<path d="M20 11a8 8 0 1 0-2.34 5.66L20 14.5"/><path d="M20 5.5v5.5h-5.5"/>', False),
     "download": ('<path d="M12 4.5v9.5M8.5 10.5L12 14l3.5-3.5M5.5 16.2v2A1.8 1.8 0 0 0 7.3 20h9.4a1.8 1.8 0 0 0 1.8-1.8v-2"/>', False),
     "trash": ('<path d="M4.5 7h15M10 11.2v5.3M14 11.2v5.3M6.6 7l.75 10.6a2 2 0 0 0 2 1.9h5.3a2 2 0 0 0 2-1.9L17.4 7M9.7 7V4.9a1.4 1.4 0 0 1 1.4-1.4h1.8a1.4 1.4 0 0 1 1.4 1.4V7"/>', False),
     "close": ('<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>', False),

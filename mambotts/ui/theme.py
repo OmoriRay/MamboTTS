@@ -466,6 +466,25 @@ QComboBox {{
     border-radius: 15px;
     padding: 0 26px 0 12px;
 }}
+QComboBox#CleanCombo {{
+    background: {t['paper']};
+    color: {t['text']};
+    border: 1px solid {t['border_card']};
+    border-radius: 8px;
+    padding: 0 26px 0 10px;
+}}
+QComboBox#CleanCombo:hover {{
+    border-color: {t['border_hover']};
+    background: {t['paper']};
+}}
+QComboBox#CleanCombo:focus, QComboBox#CleanCombo:on {{
+    border: 1px solid {t['border_active']};
+    background: {t['paper']};
+}}
+QComboBox#CleanCombo:disabled {{
+    color: {t['disabled']};
+    background: {t['surface2']};
+}}
 QComboBox::drop-down {{
     border: none;
     width: 24px;
