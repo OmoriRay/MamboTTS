@@ -969,6 +969,32 @@ class TestMultiVoiceDiscovery(unittest.TestCase):
             reloaded = ConfigRepository.load(cfg_path)
             self.assertEqual(reloaded.voice_id, "custom:TokaiTeio")
 
+    def test_zero_shot_reference_audio_folder_uses_pretrained_v5_weights(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pre = os.path.join(tmp, "GPT-SoVITS", "GPT_SoVITS", "pretrained_models")
+            v5_dir = os.path.join(pre, "gsv-v5-pretrained")
+            os.makedirs(v5_dir, exist_ok=True)
+            with open(os.path.join(pre, "s1v3.ckpt"), "wb") as fh:
+                fh.write(b"gpt")
+            with open(os.path.join(v5_dir, "s2Gv5turbo.pth"), "wb") as fh:
+                fh.write(b"sovits")
+
+            ref_dir = os.path.join(tmp, "models", "小栗帽")
+            os.makedirs(ref_dir, exist_ok=True)
+            with open(os.path.join(ref_dir, "oguri_clip.wav"), "wb") as fh:
+                fh.write(b"wav")
+            with open(os.path.join(ref_dir, "oguri_clip.txt"), "w", encoding="utf-8") as fh:
+                fh.write("我叫小栗帽，请多指教。")
+
+            repo = VoiceRepository(tmp)
+            voices = repo.scan()
+            self.assertEqual(len(voices), 1)
+            self.assertTrue(voices[0].zero_shot)
+            self.assertEqual(voices[0].display_name, "小栗帽（零样本）")
+            self.assertTrue(voices[0].gpt_model.endswith("s1v3.ckpt"))
+            self.assertTrue(voices[0].sovits_model.endswith("s2Gv5turbo.pth"))
+            self.assertEqual(voices[0].ref_text, "我叫小栗帽，请多指教。")
+
 
 if __name__ == "__main__":
     unittest.main()

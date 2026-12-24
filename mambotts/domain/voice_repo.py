@@ -1,13 +1,15 @@
-"""Voice registry supporting both the built-in default voice and multi-voice folders.
+"""Voice registry supporting built-in default, fine-tuned folders, and zero-shot ref folders.
 
 Discovery rules under ``models/``:
 1. Legacy flat layout in ``models/`` (``manbo-e10.ckpt``, ``manbo_e8_s168.pth``,
    ``refer.wav``, optional ``refer.txt``) is exposed as ``mambo:default``.
 2. Immediate subdirectories ``models/<character_name>/`` are auto-discovered
    without requiring fixed file names:
-   - GPT weight: ``*.ckpt``
-   - SoVITS weight: ``*.pth``
-   - Reference audio: prefer ``refer.*`` or first audio file (``.wav`` / ``.mp3`` / ``.flac`` / ``.ogg``)
+   - Fine-tuned mode: contains ``*.ckpt`` + ``*.pth`` + reference audio
+     (prefer ``refer.*`` or first ``.wav`` / ``.mp3`` / ``.flac`` / ``.ogg``).
+   - Zero-shot reference-audio mode: contains reference audio only (no ``.ckpt`` / ``.pth``),
+     automatically paired with the bundled GPT-SoVITS pretrained base weights
+     (preferring v5 turbo -> v2ProPlus -> v2final).
    - Reference transcript: prefer ``refer.txt``, then audio-stem ``.txt``, then sole ``.txt``
      (non-empty UTF-8; falls back to ``DEFAULT_REF_TEXT`` so the engine never skips ref audio).
 """
@@ -60,8 +62,35 @@ def _pick_first_by_ext(files: list[str], exts: tuple[str, ...]) -> str:
     return ""
 
 
-def _scan_voice_folder(folder_path: str, folder_name: str) -> VoicePreset | None:
-    """Auto-detect GPT-SoVITS voice files inside ``models/<folder_name>/``."""
+def _find_pretrained_base_weights(project_dir: str) -> tuple[str, str]:
+    """Locate bundled GPT-SoVITS pretrained (gpt, sovits) base weights for zero-shot cloning."""
+    base = os.path.join(os.path.abspath(project_dir), "GPT-SoVITS", "GPT_SoVITS", "pretrained_models")
+    candidates = (
+        (
+            os.path.join(base, "s1v3.ckpt"),
+            os.path.join(base, "gsv-v5-pretrained", "s2Gv5turbo.pth"),
+        ),
+        (
+            os.path.join(base, "s1v3.ckpt"),
+            os.path.join(base, "v2Pro", "s2Gv2ProPlus.pth"),
+        ),
+        (
+            os.path.join(base, "gsv-v2final-pretrained", "s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt"),
+            os.path.join(base, "gsv-v2final-pretrained", "s2G2333k.pth"),
+        ),
+    )
+    for gpt, sovits in candidates:
+        if os.path.isfile(gpt) and os.path.isfile(sovits):
+            return os.path.abspath(gpt), os.path.abspath(sovits)
+    return "", ""
+
+
+def _scan_voice_folder(
+    folder_path: str,
+    folder_name: str,
+    pretrained_pair: tuple[str, str] = ("", ""),
+) -> VoicePreset | None:
+    """Auto-detect fine-tuned or zero-shot GPT-SoVITS voice files inside ``models/<folder_name>/``."""
     try:
         entries = sorted(
             name
@@ -83,7 +112,17 @@ def _scan_voice_folder(folder_path: str, folder_name: str) -> VoicePreset | None
     if not ref_name:
         ref_name = _pick_first_by_ext(entries, _AUDIO_EXTS)
 
-    if not (gpt_name and sovits_name and ref_name):
+    if not ref_name:
+        return None
+
+    zero_shot = False
+    if gpt_name and sovits_name:
+        gpt_path = os.path.abspath(os.path.join(folder_path, gpt_name))
+        sovits_path = os.path.abspath(os.path.join(folder_path, sovits_name))
+    elif not gpt_name and not sovits_name and pretrained_pair[0] and pretrained_pair[1]:
+        gpt_path, sovits_path = pretrained_pair
+        zero_shot = True
+    else:
         return None
 
     ref_stem = os.path.splitext(ref_name)[0]
@@ -110,8 +149,9 @@ def _scan_voice_folder(folder_path: str, folder_name: str) -> VoicePreset | None
         ref_wav=os.path.abspath(os.path.join(folder_path, ref_name)),
         ref_text=ref_text,
         ref_lang="zh",
-        gpt_model=os.path.abspath(os.path.join(folder_path, gpt_name)),
-        sovits_model=os.path.abspath(os.path.join(folder_path, sovits_name)),
+        gpt_model=gpt_path,
+        sovits_model=sovits_path,
+        zero_shot=zero_shot,
     )
 
 
@@ -172,6 +212,7 @@ class VoiceRepository:
         if has_builtin:
             presets.append(self._preset)
 
+        pretrained_pair = _find_pretrained_base_weights(self.project_dir)
         if os.path.isdir(self.models_dir):
             try:
                 subdirs = sorted(
@@ -183,7 +224,11 @@ class VoiceRepository:
             except OSError:
                 subdirs = []
             for name in subdirs:
-                preset = _scan_voice_folder(os.path.join(self.models_dir, name), name)
+                preset = _scan_voice_folder(
+                    os.path.join(self.models_dir, name),
+                    name,
+                    pretrained_pair=pretrained_pair,
+                )
                 if preset is not None:
                     presets.append(preset)
 

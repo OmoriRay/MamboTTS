@@ -155,12 +155,14 @@ class VoicePreset:
     ref_lang: str = "zh"
     gpt_model: str = ""
     sovits_model: str = ""
+    zero_shot: bool = False
 
     @property
     def display_name(self) -> str:
         if self.id == "mambo:default":
             return "曼波（默认）"
-        return self.character or self.id
+        name = self.character or self.id
+        return f"{name}（零样本）" if self.zero_shot else name
 
 
 @dataclass
