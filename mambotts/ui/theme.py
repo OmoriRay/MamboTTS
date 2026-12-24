@@ -499,17 +499,29 @@ QComboBox::down-arrow {{
 QComboBox QAbstractItemView {{
     background: {t['paper']};
     color: {t['text']};
-    border: 1px solid {t['border']};
+    border: 1px solid {t['border_card']};
     border-radius: {R_MD}px;
     selection-background-color: {t['selection_menu']};
     selection-color: {t['text']};
     outline: 0;
-    padding: {SP_XS}px;
+    padding: 4px;
 }}
 QComboBox QAbstractItemView::item {{
     min-height: 30px;
-    padding: 0 {SP_SM}px;
-    border-radius: {R_SM}px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    color: {t['text']};
+}}
+QComboBox QAbstractItemView::item:hover {{
+    background: {t['surface2']};
+    border: 1px solid {t['border_active']};
+    color: {t['text']};
+}}
+QComboBox QAbstractItemView::item:selected {{
+    background: {t['accent_tint']};
+    border: 1px solid {t['accent_border']};
+    color: {t['accent']};
 }}
 
 /* script editor: the page itself, borderless inside the Paper frame */

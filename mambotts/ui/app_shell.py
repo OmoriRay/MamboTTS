@@ -64,6 +64,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListView,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -74,6 +75,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSplitter,
     QStackedWidget,
+    QStyledItemDelegate,
     QSystemTrayIcon,
     QTextEdit,
     QVBoxLayout,
@@ -862,6 +864,22 @@ class MamboStudioWindow(QMainWindow):
         self.voice_combo.setFixedHeight(26)
         self.voice_combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.voice_combo.setToolTip("自动扫描 models/ 与 models/<角色名>/ 下的 GPT-SoVITS 音色模型")
+        voice_view = QListView(self.voice_combo)
+        voice_view.setMouseTracking(True)
+        voice_view.viewport().setMouseTracking(True)
+        voice_view.setSpacing(2)
+        voice_view.setFrameShape(QFrame.NoFrame)
+        self.voice_combo.setView(voice_view)
+        self.voice_combo.setItemDelegate(QStyledItemDelegate(voice_view))
+        popup_win = voice_view.window()
+        if popup_win is not None and popup_win is not self:
+            popup_win.setWindowFlags(
+                Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
+            )
+            popup_win.setAttribute(Qt.WA_TranslucentBackground, True)
+        app_inst = QApplication.instance()
+        if app_inst is not None:
+            app_inst.setEffectEnabled(Qt.UI_AnimateCombo, False)
         self.voice_combo.currentIndexChanged.connect(self._on_voice_changed)
         voice_row.addWidget(self.voice_combo, 1)
 
