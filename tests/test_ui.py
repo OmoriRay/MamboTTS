@@ -1428,6 +1428,29 @@ class TestMultiVoiceUI(unittest.TestCase):
                 window._switch_studio_mode(0)
                 self.assertEqual(window.mode_stack.currentIndex(), 0)
 
+                # Drag-and-drop audio into separation & RVC views
+                from PySide6.QtCore import QMimeData, QPointF, QUrl
+                from PySide6.QtGui import QDropEvent
+
+                song_wav = os.path.join(tmp, "demo.wav")
+                inst_wav = os.path.join(tmp, "demo_伴奏.wav")
+                for p in (song_wav, inst_wav):
+                    with open(p, "wb") as fh:
+                        fh.write(b"RIFF")
+
+                mime1 = QMimeData()
+                mime1.setUrls([QUrl.fromLocalFile(song_wav)])
+                ev1 = QDropEvent(QPointF(10, 10), Qt.CopyAction, mime1, Qt.LeftButton, Qt.NoModifier)
+                window.separation_view.dropEvent(ev1)
+                self.assertEqual(window.separation_view.input_edit.text(), os.path.normpath(song_wav))
+
+                mime2 = QMimeData()
+                mime2.setUrls([QUrl.fromLocalFile(song_wav), QUrl.fromLocalFile(inst_wav)])
+                ev2 = QDropEvent(QPointF(10, 10), Qt.CopyAction, mime2, Qt.LeftButton, Qt.NoModifier)
+                window.rvc_view.dropEvent(ev2)
+                self.assertEqual(window.rvc_view.vocals_edit.text(), os.path.normpath(song_wav))
+                self.assertEqual(window.rvc_view.inst_edit.text(), os.path.normpath(inst_wav))
+
 
 if __name__ == "__main__":
     unittest.main()

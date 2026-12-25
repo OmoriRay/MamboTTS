@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -42,6 +43,64 @@ from .theme import INPUT_H, PRIMARY_H, SP_LG, SP_MD, SP_SM, SP_XS, THEME
 from .widgets import ModuleCard, WarmSpeedSlider
 
 _AUDIO_FILTER = "音频文件 (*.wav *.mp3 *.flac *.m4a *.ogg *.aac);;所有文件 (*.*)"
+_AUDIO_DROP_EXTS = frozenset({".wav", ".mp3", ".flac", ".m4a", ".ogg", ".aac", ".wma", ".opus"})
+_RVC_DROP_EXTS = frozenset({".pth", ".index"})
+
+
+def _extract_dropped_paths(mime_data) -> list[str]:
+    if mime_data is None or not mime_data.hasUrls():
+        return []
+    paths: list[str] = []
+    for url in mime_data.urls():
+        if url.isLocalFile():
+            local = url.toLocalFile()
+            if local:
+                paths.append(os.path.normpath(local))
+    return paths
+
+
+def _is_audio_file(path: str) -> bool:
+    return os.path.isfile(path) and os.path.splitext(path)[1].lower() in _AUDIO_DROP_EXTS
+
+
+class _DropLineEdit(QLineEdit):
+    """QLineEdit supporting local audio-file or directory drag-and-drop."""
+
+    def __init__(self, *, mode: str = "audio", parent: QWidget | None = None):
+        super().__init__(parent)
+        self._mode = mode  # "audio" or "dir"
+        self.setAcceptDrops(True)
+
+    def _pick_valid(self, mime_data) -> str:
+        for path in _extract_dropped_paths(mime_data):
+            if self._mode == "dir":
+                if os.path.isdir(path):
+                    return path
+                if os.path.isfile(path):
+                    return os.path.dirname(path)
+            elif _is_audio_file(path):
+                return path
+        return ""
+
+    def dragEnterEvent(self, event) -> None:
+        if self._pick_valid(event.mimeData()):
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dragMoveEvent(self, event) -> None:
+        if self._pick_valid(event.mimeData()):
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dropEvent(self, event) -> None:
+        picked = self._pick_valid(event.mimeData())
+        if picked:
+            self.setText(picked)
+            event.acceptProposedAction()
+            return
+        event.ignore()
 
 
 def _setup_clean_combo(combo: QComboBox, owner: QWidget) -> None:
@@ -182,7 +241,23 @@ class VocalSeparationView(QWidget):
         self._worker: _JsonWorkerThread | None = None
         self._last_vocals = ""
         self._last_inst = ""
+        self.setAcceptDrops(True)
         self._build_ui()
+
+    def dragEnterEvent(self, event) -> None:
+        if any(_is_audio_file(p) for p in _extract_dropped_paths(event.mimeData())):
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dropEvent(self, event) -> None:
+        for p in _extract_dropped_paths(event.mimeData()):
+            if _is_audio_file(p):
+                self.input_edit.setText(p)
+                self.status_label.setText(f"已载入歌曲：{os.path.basename(p)}")
+                event.acceptProposedAction()
+                return
+        event.ignore()
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -207,10 +282,10 @@ class VocalSeparationView(QWidget):
         lbl_in = QLabel("输入歌曲")
         lbl_in.setObjectName("MutedBody")
         lbl_in.setFixedWidth(64)
-        self.input_edit = QLineEdit()
+        self.input_edit = _DropLineEdit(mode="audio")
         self.input_edit.setObjectName("CleanInput")
         self.input_edit.setFixedHeight(INPUT_H)
-        self.input_edit.setPlaceholderText("选择需要分离的歌曲文件（MP3 / WAV / FLAC / M4A）")
+        self.input_edit.setPlaceholderText("拖拽或选择歌曲文件（MP3 / WAV / FLAC / M4A）")
         self.btn_pick_song = QPushButton("选择音频")
         self.btn_pick_song.setObjectName("OutlineBtn")
         self.btn_pick_song.setFixedHeight(INPUT_H)
@@ -239,7 +314,7 @@ class VocalSeparationView(QWidget):
         lbl_out = QLabel("输出目录")
         lbl_out.setObjectName("MutedBody")
         lbl_out.setFixedWidth(64)
-        self.out_edit = QLineEdit()
+        self.out_edit = _DropLineEdit(mode="dir")
         self.out_edit.setObjectName("CleanInput")
         self.out_edit.setFixedHeight(INPUT_H)
         self.out_edit.setPlaceholderText("留空默认输出到原歌曲同目录的「<歌名>_分离」文件夹")
@@ -495,8 +570,60 @@ class VoiceConvertView(QWidget):
         self._worker: _JsonWorkerThread | None = None
         self._last_vocals = ""
         self._last_mixed = ""
+        self.setAcceptDrops(True)
         self._build_ui()
         self.refresh_models()
+
+    @staticmethod
+    def _looks_like_instrumental(path: str) -> bool:
+        name = os.path.basename(path).lower()
+        return any(k in name for k in ("伴奏", "inst", "accompaniment", "no_vocal", "bgm", "karaoke"))
+
+    def dragEnterEvent(self, event) -> None:
+        paths = _extract_dropped_paths(event.mimeData())
+        ok = any(
+            _is_audio_file(p)
+            or (os.path.isfile(p) and os.path.splitext(p)[1].lower() in _RVC_DROP_EXTS)
+            for p in paths
+        )
+        if ok:
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dropEvent(self, event) -> None:
+        paths = _extract_dropped_paths(event.mimeData())
+        audio_paths = [p for p in paths if _is_audio_file(p)]
+        rvc_paths = [
+            p
+            for p in paths
+            if os.path.isfile(p) and os.path.splitext(p)[1].lower() in _RVC_DROP_EXTS
+        ]
+
+        if audio_paths:
+            for p in audio_paths:
+                if self._looks_like_instrumental(p):
+                    self.inst_edit.setText(p)
+                else:
+                    self.vocals_edit.setText(p)
+            names = "、".join(os.path.basename(p) for p in audio_paths[:2])
+            self.status_label.setText(f"已拖入音频：{names}")
+
+        if rvc_paths:
+            os.makedirs(self.rvc_repo.models_dir, exist_ok=True)
+            copied: list[str] = []
+            for src in rvc_paths:
+                dst = os.path.join(self.rvc_repo.models_dir, os.path.basename(src))
+                if os.path.abspath(src) != os.path.abspath(dst):
+                    shutil.copyfile(src, dst)
+                copied.append(os.path.basename(src))
+            self.refresh_models()
+            self.status_label.setText(f"已导入 RVC 模型文件：{'、'.join(copied)}")
+
+        if audio_paths or rvc_paths:
+            event.acceptProposedAction()
+            return
+        event.ignore()
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -521,10 +648,10 @@ class VoiceConvertView(QWidget):
         lbl_v = QLabel("待换人声")
         lbl_v.setObjectName("MutedBody")
         lbl_v.setFixedWidth(64)
-        self.vocals_edit = QLineEdit()
+        self.vocals_edit = _DropLineEdit(mode="audio")
         self.vocals_edit.setObjectName("CleanInput")
         self.vocals_edit.setFixedHeight(INPUT_H)
-        self.vocals_edit.setPlaceholderText("选择纯人声或干声音频（可从「歌曲分离」一键送入）")
+        self.vocals_edit.setPlaceholderText("拖拽或选择纯人声/干声（可从「歌曲分离」一键送入）")
         self.btn_pick_voc = QPushButton("选择人声")
         self.btn_pick_voc.setObjectName("OutlineBtn")
         self.btn_pick_voc.setFixedHeight(INPUT_H)
@@ -540,10 +667,10 @@ class VoiceConvertView(QWidget):
         lbl_i = QLabel("可选伴奏")
         lbl_i.setObjectName("MutedBody")
         lbl_i.setFixedWidth(64)
-        self.inst_edit = QLineEdit()
+        self.inst_edit = _DropLineEdit(mode="audio")
         self.inst_edit.setObjectName("CleanInput")
         self.inst_edit.setFixedHeight(INPUT_H)
-        self.inst_edit.setPlaceholderText("留空只导出纯人声；填入伴奏将自动混音导出成品歌曲")
+        self.inst_edit.setPlaceholderText("拖拽或选择伴奏（留空只导出纯人声，填入将自动混音）")
         self.btn_pick_ins = QPushButton("选择伴奏")
         self.btn_pick_ins.setObjectName("OutlineBtn")
         self.btn_pick_ins.setFixedHeight(INPUT_H)
@@ -559,10 +686,10 @@ class VoiceConvertView(QWidget):
         lbl_o = QLabel("输出目录")
         lbl_o.setObjectName("MutedBody")
         lbl_o.setFixedWidth(64)
-        self.out_edit = QLineEdit()
+        self.out_edit = _DropLineEdit(mode="dir")
         self.out_edit.setObjectName("CleanInput")
         self.out_edit.setFixedHeight(INPUT_H)
-        self.out_edit.setPlaceholderText("留空默认输出到待换人声所在目录")
+        self.out_edit.setPlaceholderText("拖拽或浏览目录（留空默认输出到待换人声所在目录）")
         self.btn_pick_out = QPushButton("浏览")
         self.btn_pick_out.setObjectName("OutlineBtn")
         self.btn_pick_out.setFixedHeight(INPUT_H)
