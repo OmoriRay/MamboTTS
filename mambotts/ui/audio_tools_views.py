@@ -15,7 +15,7 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QObject, QSignalBlocker, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
@@ -35,6 +35,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mambotts.domain.models import AppConfig
+from mambotts.domain.naming import _known_desktop
 from mambotts.domain.rvc_repo import RvcModelPreset, RvcModelRepository
 from mambotts.infra.uvr_worker import SEPARATION_MODELS
 
@@ -232,17 +234,44 @@ class VocalSeparationView(QWidget):
         project_dir: str,
         prepare_gpu_cb: Callable[[], None],
         log_cb: Callable[[str, str], None],
+        config: AppConfig | None = None,
+        on_config_changed: Callable[[], None] | None = None,
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
         self._project_dir = os.path.abspath(project_dir)
         self._prepare_gpu_cb = prepare_gpu_cb
         self._log_cb = log_cb
+        self._config = config
+        self._on_config_changed = on_config_changed
         self._worker: _JsonWorkerThread | None = None
         self._last_vocals = ""
         self._last_inst = ""
         self.setAcceptDrops(True)
         self._build_ui()
+        self._restore_from_config()
+
+    def _notify_config_changed(self) -> None:
+        if self._on_config_changed is not None:
+            self._on_config_changed()
+
+    def _restore_from_config(self) -> None:
+        cfg = self._config
+        if cfg is None:
+            return
+        if cfg.separation_output_dir:
+            with QSignalBlocker(self.out_edit):
+                self.out_edit.setText(os.path.normpath(cfg.separation_output_dir))
+        if cfg.separation_model:
+            for idx in range(self.model_combo.count()):
+                if self.model_combo.itemData(idx) == cfg.separation_model:
+                    with QSignalBlocker(self.model_combo):
+                        self.model_combo.setCurrentIndex(idx)
+                    break
+
+    def apply_to_config(self, cfg: AppConfig) -> None:
+        cfg.separation_output_dir = self.out_edit.text().strip().strip('"')
+        cfg.separation_model = str(self.model_combo.currentData() or "").strip()
 
     def dragEnterEvent(self, event) -> None:
         if any(_is_audio_file(p) for p in _extract_dropped_paths(event.mimeData())):
@@ -303,8 +332,10 @@ class VocalSeparationView(QWidget):
         lbl_model.setFixedWidth(64)
         self.model_combo = QComboBox()
         _setup_clean_combo(self.model_combo, self)
+        self.model_combo.currentIndexChanged.connect(lambda _i: self._notify_config_changed())
         for key, label, _kind in SEPARATION_MODELS:
             self.model_combo.addItem(label, key)
+        self.model_combo.currentIndexChanged.connect(lambda _i: self._notify_config_changed())
         r_model.addWidget(lbl_model)
         r_model.addWidget(self.model_combo, 1)
         in_col.addLayout(r_model)
@@ -318,6 +349,7 @@ class VocalSeparationView(QWidget):
         self.out_edit.setObjectName("CleanInput")
         self.out_edit.setFixedHeight(INPUT_H)
         self.out_edit.setPlaceholderText("留空默认输出到原歌曲同目录的「<歌名>_分离」文件夹")
+        self.out_edit.textChanged.connect(lambda _t: self._notify_config_changed())
         self.btn_pick_out = QPushButton("浏览")
         self.btn_pick_out.setObjectName("OutlineBtn")
         self.btn_pick_out.setFixedHeight(INPUT_H)
@@ -442,9 +474,12 @@ class VocalSeparationView(QWidget):
             self.input_edit.setText(os.path.normpath(path))
 
     def _pick_out_dir(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "选择分离输出目录")
+        cur = self.out_edit.text().strip().strip('"')
+        start_dir = cur if (cur and os.path.isdir(cur)) else _known_desktop()
+        folder = QFileDialog.getExistingDirectory(self, "选择分离输出目录", start_dir)
         if folder:
             self.out_edit.setText(os.path.normpath(folder))
+            self._notify_config_changed()
 
     def _preview(self, path: str) -> None:
         if path and os.path.isfile(path):
@@ -559,12 +594,16 @@ class VoiceConvertView(QWidget):
         project_dir: str,
         prepare_gpu_cb: Callable[[], None],
         log_cb: Callable[[str, str], None],
+        config: AppConfig | None = None,
+        on_config_changed: Callable[[], None] | None = None,
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
         self._project_dir = os.path.abspath(project_dir)
         self._prepare_gpu_cb = prepare_gpu_cb
         self._log_cb = log_cb
+        self._config = config
+        self._on_config_changed = on_config_changed
         self.rvc_repo = RvcModelRepository(self._project_dir)
         self._models: list[RvcModelPreset] = []
         self._worker: _JsonWorkerThread | None = None
@@ -572,7 +611,34 @@ class VoiceConvertView(QWidget):
         self._last_mixed = ""
         self.setAcceptDrops(True)
         self._build_ui()
+        self._restore_from_config()
         self.refresh_models()
+
+    def _notify_config_changed(self) -> None:
+        if self._on_config_changed is not None:
+            self._on_config_changed()
+
+    def _restore_from_config(self) -> None:
+        cfg = self._config
+        if cfg is None:
+            return
+        if cfg.rvc_output_dir:
+            with QSignalBlocker(self.out_edit):
+                self.out_edit.setText(os.path.normpath(cfg.rvc_output_dir))
+        with QSignalBlocker(self.pitch_spin):
+            self.pitch_spin.setValue(max(-12, min(12, int(cfg.rvc_pitch))))
+        idx_int = max(0, min(100, int(round(float(cfg.rvc_index_rate) * 100))))
+        with QSignalBlocker(self.index_slider):
+            self.index_slider.setValue(idx_int)
+        self.index_val.setText(f"{idx_int / 100.0:.2f}")
+
+    def apply_to_config(self, cfg: AppConfig) -> None:
+        cfg.rvc_output_dir = self.out_edit.text().strip().strip('"')
+        model_id = str(self.model_combo.currentData() or "").strip()
+        if model_id:
+            cfg.rvc_model_id = model_id
+        cfg.rvc_pitch = int(self.pitch_spin.value())
+        cfg.rvc_index_rate = round(self.index_slider.value() / 100.0, 2)
 
     @staticmethod
     def _looks_like_instrumental(path: str) -> bool:
@@ -690,6 +756,7 @@ class VoiceConvertView(QWidget):
         self.out_edit.setObjectName("CleanInput")
         self.out_edit.setFixedHeight(INPUT_H)
         self.out_edit.setPlaceholderText("拖拽或浏览目录（留空默认输出到待换人声所在目录）")
+        self.out_edit.textChanged.connect(lambda _t: self._notify_config_changed())
         self.btn_pick_out = QPushButton("浏览")
         self.btn_pick_out.setObjectName("OutlineBtn")
         self.btn_pick_out.setFixedHeight(INPUT_H)
@@ -716,6 +783,7 @@ class VoiceConvertView(QWidget):
         lbl_m.setFixedWidth(64)
         self.model_combo = QComboBox()
         _setup_clean_combo(self.model_combo, self)
+        self.model_combo.currentIndexChanged.connect(lambda _i: self._notify_config_changed())
         self.btn_refresh = QPushButton()
         self.btn_refresh.setObjectName("OutlineBtn")
         self.btn_refresh.setFixedSize(INPUT_H, INPUT_H)
@@ -750,6 +818,7 @@ class VoiceConvertView(QWidget):
         self.pitch_spin.setSuffix(" 半音")
         self.pitch_spin.setFixedHeight(INPUT_H)
         self.pitch_spin.setToolTip("男转女通常 +12，女转男通常 -12，同性别保持 0")
+        self.pitch_spin.valueChanged.connect(lambda _v: self._notify_config_changed())
 
         lbl_idx = QLabel("特征检索")
         lbl_idx.setObjectName("MutedBody")
@@ -761,9 +830,7 @@ class VoiceConvertView(QWidget):
         self.index_val.setObjectName("BadgeNeutral")
         self.index_val.setFixedSize(44, 22)
         self.index_val.setAlignment(Qt.AlignCenter)
-        self.index_slider.valueChanged.connect(
-            lambda v: self.index_val.setText(f"{v / 100.0:.2f}")
-        )
+        self.index_slider.valueChanged.connect(self._on_index_rate_changed)
 
         r_tune.addWidget(lbl_p)
         r_tune.addWidget(self.pitch_spin)
@@ -879,21 +946,28 @@ class VoiceConvertView(QWidget):
             self.inst_edit.setText(os.path.normpath(inst_path))
         self.status_label.setText("已自动填入分离出的人声与伴奏，选择 RVC 角色后点「开始换声」即可！")
 
+    def _on_index_rate_changed(self, value: int) -> None:
+        self.index_val.setText(f"{value / 100.0:.2f}")
+        self._notify_config_changed()
+
     def refresh_models(self) -> None:
         os.makedirs(self.rvc_repo.models_dir, exist_ok=True)
-        prev = self.model_combo.currentData()
+        prev = str(self.model_combo.currentData() or "").strip()
+        if not prev and self._config is not None:
+            prev = (self._config.rvc_model_id or "").strip()
         self._models = self.rvc_repo.scan()
-        self.model_combo.clear()
-        if not self._models:
-            self.model_combo.addItem("（暂未检测到 RVC 模型 · 请点击右侧「RVC 目录」放入 .pth）", "")
-            return
-        target_idx = 0
-        for idx, m in enumerate(self._models):
-            suffix = "（含索引）" if m.index_path else ""
-            self.model_combo.addItem(f"{m.display_name}{suffix}", m.id)
-            if m.id == prev:
-                target_idx = idx
-        self.model_combo.setCurrentIndex(target_idx)
+        with QSignalBlocker(self.model_combo):
+            self.model_combo.clear()
+            if not self._models:
+                self.model_combo.addItem("（暂未检测到 RVC 模型 · 请点击右侧「RVC 目录」放入 .pth）", "")
+                return
+            target_idx = 0
+            for idx, m in enumerate(self._models):
+                suffix = "（含索引）" if m.index_path else ""
+                self.model_combo.addItem(f"{m.display_name}{suffix}", m.id)
+                if m.id == prev:
+                    target_idx = idx
+            self.model_combo.setCurrentIndex(target_idx)
 
     def _open_rvc_dir(self) -> None:
         os.makedirs(self.rvc_repo.models_dir, exist_ok=True)
@@ -910,9 +984,12 @@ class VoiceConvertView(QWidget):
             self.inst_edit.setText(os.path.normpath(path))
 
     def _pick_out_dir(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "选择换声输出目录")
+        cur = self.out_edit.text().strip().strip('"')
+        start_dir = cur if (cur and os.path.isdir(cur)) else _known_desktop()
+        folder = QFileDialog.getExistingDirectory(self, "选择换声输出目录", start_dir)
         if folder:
             self.out_edit.setText(os.path.normpath(folder))
+            self._notify_config_changed()
 
     def _preview(self, path: str) -> None:
         if path and os.path.isfile(path):

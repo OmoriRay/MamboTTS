@@ -241,6 +241,13 @@ class AppConfig:
     minimize_to_tray: bool = False
     log_visible: bool = False
     voice_id: str = ""
+    active_mode: int = 0
+    separation_output_dir: str = ""
+    separation_model: str = ""
+    rvc_output_dir: str = ""
+    rvc_model_id: str = ""
+    rvc_pitch: int = 0
+    rvc_index_rate: float = 0.75
     extra: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -257,6 +264,13 @@ class AppConfig:
             "minimize_to_tray": self.minimize_to_tray,
             "log_visible": self.log_visible,
             "voice_id": self.voice_id,
+            "active_mode": self.active_mode,
+            "separation_output_dir": self.separation_output_dir,
+            "separation_model": self.separation_model,
+            "rvc_output_dir": self.rvc_output_dir,
+            "rvc_model_id": self.rvc_model_id,
+            "rvc_pitch": self.rvc_pitch,
+            "rvc_index_rate": self.rvc_index_rate,
         }
         for key, value in self.extra.items():
             payload.setdefault(key, value)
@@ -284,6 +298,23 @@ class AppConfig:
         cfg.minimize_to_tray = _as_bool(data.get("minimize_to_tray"), cfg.minimize_to_tray)
         cfg.log_visible = _as_bool(data.get("log_visible"), cfg.log_visible)
         cfg.voice_id = _as_str(data.get("voice_id"), cfg.voice_id).strip()
+        cfg.active_mode = max(0, min(2, _as_int(data.get("active_mode"), cfg.active_mode)))
+        cfg.separation_output_dir = _as_str(
+            data.get("separation_output_dir"), cfg.separation_output_dir
+        ).strip()
+        cfg.separation_model = _as_str(
+            data.get("separation_model"), cfg.separation_model
+        ).strip()
+        cfg.rvc_output_dir = _as_str(
+            data.get("rvc_output_dir"), cfg.rvc_output_dir
+        ).strip()
+        cfg.rvc_model_id = _as_str(
+            data.get("rvc_model_id"), cfg.rvc_model_id
+        ).strip()
+        cfg.rvc_pitch = max(-12, min(12, _as_int(data.get("rvc_pitch"), cfg.rvc_pitch)))
+        cfg.rvc_index_rate = _clamp(
+            _as_float(data.get("rvc_index_rate"), cfg.rvc_index_rate), 0.0, 1.0
+        )
         return cfg
 
 

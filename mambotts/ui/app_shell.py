@@ -572,6 +572,8 @@ class MamboStudioWindow(QMainWindow):
             project_dir=self._base_dir,
             prepare_gpu_cb=self._release_tts_gpu_for_audio_tool,
             log_cb=self._log,
+            config=self.cfg,
+            on_config_changed=self._schedule_save,
             parent=sep_wrap,
         )
         self.separation_view.preview_audio.connect(self._load_audio)
@@ -589,13 +591,15 @@ class MamboStudioWindow(QMainWindow):
             project_dir=self._base_dir,
             prepare_gpu_cb=self._release_tts_gpu_for_audio_tool,
             log_cb=self._log,
+            config=self.cfg,
+            on_config_changed=self._schedule_save,
             parent=rvc_wrap,
         )
         self.rvc_view.preview_audio.connect(self._load_audio)
         rvc_layout.addWidget(self.rvc_view, 1)
         self.mode_stack.addWidget(rvc_wrap)
 
-        self._switch_studio_mode(0)
+        self._switch_studio_mode(self.cfg.active_mode)
 
         # ---- bottom: full-width floating player bar (always visible; inert until audio) ----
         player_host = QWidget()
@@ -855,6 +859,7 @@ class MamboStudioWindow(QMainWindow):
         self.path_input.setMinimumWidth(0)
         self.path_input.setPlaceholderText("桌面（默认）")
         self.path_input.textChanged.connect(self._update_output_summary)
+        self.path_input.textChanged.connect(lambda _t: self._schedule_save())
         self.path_input.editingFinished.connect(self._schedule_save)
         self.path_input.editingFinished.connect(self._update_output_summary)
         dir_row.addWidget(self.path_input, 1)
@@ -888,6 +893,7 @@ class MamboStudioWindow(QMainWindow):
         self.name_input.setFixedHeight(INPUT_H)
         self.name_input.setPlaceholderText("留空自动命名（文本_角色_时间）")
         self.name_input.textChanged.connect(self._update_output_summary)
+        self.name_input.textChanged.connect(lambda _t: self._schedule_save())
         self.name_input.editingFinished.connect(self._schedule_save)
         self.name_input.editingFinished.connect(self._update_output_summary)
         name_row.addWidget(self.name_input, 1)
@@ -2043,6 +2049,8 @@ class MamboStudioWindow(QMainWindow):
             return
         idx = max(0, min(self.mode_stack.count() - 1, int(index)))
         self.mode_stack.setCurrentIndex(idx)
+        self.cfg.active_mode = idx
+        self._schedule_save()
         for i, btn in enumerate(getattr(self, "_mode_buttons", [])):
             with QSignalBlocker(btn):
                 btn.setChecked(i == idx)
@@ -2771,6 +2779,12 @@ class MamboStudioWindow(QMainWindow):
         cfg.export_srt = self.chk_export_srt.isChecked()
         cfg.log_visible = self.btn_toggle_log.isChecked()
         cfg.voice_id = self._selected_voice_id()
+        if getattr(self, "mode_stack", None) is not None:
+            cfg.active_mode = self.mode_stack.currentIndex()
+        if getattr(self, "separation_view", None) is not None:
+            self.separation_view.apply_to_config(cfg)
+        if getattr(self, "rvc_view", None) is not None:
+            self.rvc_view.apply_to_config(cfg)
         try:
             ConfigRepository.save(self._config_path, cfg)
         except OSError as exc:

@@ -1451,6 +1451,58 @@ class TestMultiVoiceUI(unittest.TestCase):
                 self.assertEqual(window.rvc_view.vocals_edit.text(), os.path.normpath(song_wav))
                 self.assertEqual(window.rvc_view.inst_edit.text(), os.path.normpath(inst_wav))
 
+    def test_all_tabs_settings_persist_across_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            models = os.path.join(tmp, "models")
+            os.makedirs(os.path.join(models, "小栗帽"), exist_ok=True)
+            for name in ("manbo-e10.ckpt", "manbo_e8_s168.pth", "refer.wav"):
+                with open(os.path.join(models, name), "wb") as fh:
+                    fh.write(b"m")
+            for name in ("oguri.ckpt", "oguri.pth", "refer.wav"):
+                with open(os.path.join(models, "小栗帽", name), "wb") as fh:
+                    fh.write(b"o")
+
+            rvc_dir = os.path.join(tmp, "rvc_models")
+            os.makedirs(rvc_dir, exist_ok=True)
+            with open(os.path.join(rvc_dir, "A.pth"), "wb") as fh:
+                fh.write(b"a")
+            with open(os.path.join(rvc_dir, "B.pth"), "wb") as fh:
+                fh.write(b"b")
+
+            sep_out = os.path.join(tmp, "sep_out")
+            rvc_out = os.path.join(tmp, "rvc_out")
+            tts_out = os.path.join(tmp, "tts_out")
+            for d in (sep_out, rvc_out, tts_out):
+                os.makedirs(d, exist_ok=True)
+
+            with mock.patch("mambotts.ui.app_shell.is_engine_installed", return_value=True):
+                w1 = MamboStudioWindow(base_dir=tmp, auto_start_engine=False)
+                w1.path_input.setText(tts_out)
+                w1.name_input.setText("demo_clip")
+                w1.voice_combo.setCurrentIndex(1)
+                w1.separation_view.out_edit.setText(sep_out)
+                w1.separation_view.model_combo.setCurrentIndex(1)
+                w1.rvc_view.out_edit.setText(rvc_out)
+                w1.rvc_view.model_combo.setCurrentIndex(1)
+                w1.rvc_view.pitch_spin.setValue(6)
+                w1.rvc_view.index_slider.setValue(40)
+                w1._switch_studio_mode(1)
+                w1.close()
+
+                w2 = MamboStudioWindow(base_dir=tmp, auto_start_engine=False)
+                self.addCleanup(w2.close)
+                self.assertEqual(w2.path_input.text(), os.path.normpath(tts_out))
+                self.assertEqual(w2.name_input.text(), "demo_clip")
+                self.assertEqual(w2._selected_voice_id(), "custom:小栗帽")
+                self.assertEqual(w2.mode_stack.currentIndex(), 1)
+                self.assertEqual(w2.separation_view.out_edit.text(), os.path.normpath(sep_out))
+                self.assertEqual(w2.separation_view.model_combo.currentIndex(), 1)
+                self.assertEqual(w2.rvc_view.out_edit.text(), os.path.normpath(rvc_out))
+                self.assertEqual(w2.rvc_view.model_combo.currentIndex(), 1)
+                self.assertEqual(w2.rvc_view.pitch_spin.value(), 6)
+                self.assertEqual(w2.rvc_view.index_slider.value(), 40)
+                self.assertEqual(w2.rvc_view.index_val.text(), "0.40")
+
 
 if __name__ == "__main__":
     unittest.main()
