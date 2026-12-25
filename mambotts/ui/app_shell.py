@@ -125,6 +125,7 @@ from mambotts.infra.gsv_client import GSVHttpClient
 from mambotts.infra.installer import terminate_active_install_processes
 from mambotts.pipeline.scheduler import SynthesisPipeline
 
+from .audio_tools_views import VocalSeparationView, VoiceConvertView
 from .player_history import HistoryItemWidget, StructuredLogBuffer
 from .script_editor import ScriptEditorWidget
 from .setup_view import EmbeddedSetupView
@@ -412,6 +413,7 @@ class MamboStudioWindow(QMainWindow):
         self._voice_switch_gen = 0
         self._voice_switching = False
         self._voices = []
+        self._tts_paused_for_audio_tool = False
 
         # ---- engine stack ----
         self.supervisor = EngineSupervisor(
@@ -504,10 +506,17 @@ class MamboStudioWindow(QMainWindow):
         self.model_banner = self._build_model_banner()
         root.addWidget(self.model_banner)
 
-        body = QHBoxLayout()
+        self.mode_stack = QStackedWidget()
+        self.mode_stack.setObjectName("TransparentSlot")
+        root.addWidget(self.mode_stack, 1)
+
+        # ---- Tab 0: Text-to-Speech workbench (unchanged layout) ----
+        self.tts_mode_page = QWidget()
+        self.tts_mode_page.setObjectName("TransparentSlot")
+        body = QHBoxLayout(self.tts_mode_page)
         body.setContentsMargins(SP_XXL, 8, SP_XXL, 8)
         body.setSpacing(SP_LG)
-        root.addLayout(body, 1)
+        self.mode_stack.addWidget(self.tts_mode_page)
 
         # ---- left: compose column (~60%) ----
         left_widget = QWidget()
@@ -552,6 +561,41 @@ class MamboStudioWindow(QMainWindow):
         if log_open:
             QTimer.singleShot(0, lambda: self.right_splitter.setSizes([520, 200]))
         body.addWidget(right_widget, 2)
+
+        # ---- Tab 1: Vocal Separation (UVR5 / BS-RoFormer) ----
+        sep_wrap = QWidget()
+        sep_wrap.setObjectName("TransparentSlot")
+        sep_layout = QVBoxLayout(sep_wrap)
+        sep_layout.setContentsMargins(SP_XXL, 8, SP_XXL, 8)
+        sep_layout.setSpacing(0)
+        self.separation_view = VocalSeparationView(
+            project_dir=self._base_dir,
+            prepare_gpu_cb=self._release_tts_gpu_for_audio_tool,
+            log_cb=self._log,
+            parent=sep_wrap,
+        )
+        self.separation_view.preview_audio.connect(self._load_audio)
+        self.separation_view.send_to_rvc.connect(self._on_send_separation_to_rvc)
+        sep_layout.addWidget(self.separation_view, 1)
+        self.mode_stack.addWidget(sep_wrap)
+
+        # ---- Tab 2: Voice Conversion & Mixing (RVC) ----
+        rvc_wrap = QWidget()
+        rvc_wrap.setObjectName("TransparentSlot")
+        rvc_layout = QVBoxLayout(rvc_wrap)
+        rvc_layout.setContentsMargins(SP_XXL, 8, SP_XXL, 8)
+        rvc_layout.setSpacing(0)
+        self.rvc_view = VoiceConvertView(
+            project_dir=self._base_dir,
+            prepare_gpu_cb=self._release_tts_gpu_for_audio_tool,
+            log_cb=self._log,
+            parent=rvc_wrap,
+        )
+        self.rvc_view.preview_audio.connect(self._load_audio)
+        rvc_layout.addWidget(self.rvc_view, 1)
+        self.mode_stack.addWidget(rvc_wrap)
+
+        self._switch_studio_mode(0)
 
         # ---- bottom: full-width floating player bar (always visible; inert until audio) ----
         player_host = QWidget()
@@ -664,6 +708,26 @@ class MamboStudioWindow(QMainWindow):
         version.setFixedHeight(22)
         version.setAlignment(Qt.AlignCenter)
         row.addWidget(version, 0, Qt.AlignVCenter)
+
+        # Segmented workspace mode switcher (TTS / Vocal Separation / RVC)
+        mode_bar = QFrame()
+        mode_bar.setObjectName("ModeSwitchBar")
+        mode_bar.setFixedHeight(30)
+        mode_row = QHBoxLayout(mode_bar)
+        mode_row.setContentsMargins(3, 2, 3, 2)
+        mode_row.setSpacing(2)
+        self._mode_buttons: list[QPushButton] = []
+        for idx, label in enumerate(("文案配音", "歌曲分离", "声音替换")):
+            btn = QPushButton(label)
+            btn.setObjectName("ModeTabBtn")
+            btn.setCheckable(True)
+            btn.setFixedHeight(24)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda _checked=False, i=idx: self._switch_studio_mode(i))
+            mode_row.addWidget(btn)
+            self._mode_buttons.append(btn)
+        row.addSpacing(SP_SM)
+        row.addWidget(mode_bar, 0, Qt.AlignVCenter)
         row.addStretch(1)
 
         self.engine_pill = QFrame()
@@ -1969,8 +2033,59 @@ class MamboStudioWindow(QMainWindow):
     def _on_generate_shortcut(self) -> None:
         if self.stack.currentWidget() is not self.studio_page:
             return
+        if getattr(self, "mode_stack", None) is not None and self.mode_stack.currentIndex() != 0:
+            return
         if self.btn_generate.isEnabled():
             self._start_synthesis()
+
+    def _switch_studio_mode(self, index: int) -> None:
+        if getattr(self, "mode_stack", None) is None:
+            return
+        idx = max(0, min(self.mode_stack.count() - 1, int(index)))
+        self.mode_stack.setCurrentIndex(idx)
+        for i, btn in enumerate(getattr(self, "_mode_buttons", [])):
+            with QSignalBlocker(btn):
+                btn.setChecked(i == idx)
+        if idx == 2 and getattr(self, "rvc_view", None) is not None:
+            self.rvc_view.refresh_models()
+        elif idx == 0 and self._tts_paused_for_audio_tool:
+            sep_busy = bool(
+                getattr(self, "separation_view", None) is not None
+                and self.separation_view._worker is not None
+                and self.separation_view._worker.is_alive()
+            )
+            rvc_busy = bool(
+                getattr(self, "rvc_view", None) is not None
+                and self.rvc_view._worker is not None
+                and self.rvc_view._worker.is_alive()
+            )
+            if not sep_busy and not rvc_busy and not self._engine_online and not self._engine_starting:
+                self._tts_paused_for_audio_tool = False
+                self._start_engine_subprocess()
+
+    def _on_send_separation_to_rvc(self, vocals_path: str, inst_path: str) -> None:
+        if getattr(self, "rvc_view", None) is not None:
+            self.rvc_view.load_from_separation(vocals_path, inst_path)
+        self._switch_studio_mode(2)
+
+    def _release_tts_gpu_for_audio_tool(self) -> None:
+        """Stop local GPT-SoVITS TTS server before heavy UVR5/RVC GPU jobs to avoid VRAM OOM."""
+        if not is_local_api_url(self._current_api_url()):
+            return
+        if self.supervisor.is_running() or self._engine_online:
+            self._tts_paused_for_audio_tool = True
+            self._log("info", "为防止显存冲突，已临时停止本地 TTS 引擎，切回「文案配音」时将自动恢复。")
+            self._engine_online = False
+            self._engine_starting = False
+            self.supervisor.mark_online(False)
+            self._set_engine_dot("warn")
+            self._set_engine_label("已让出显存")
+            self.btn_engine_retry.setVisible(True)
+            try:
+                self.supervisor.stop()
+            except Exception:
+                pass
+            self.gsv_client.reset_active_models()
 
     def _first_script_line(self, text: str) -> str:
         for line in (text or "").splitlines():
@@ -2964,6 +3079,10 @@ class MamboStudioWindow(QMainWindow):
         worker = getattr(self, "_synth_worker", None)
         if worker is not None and worker.is_alive():
             worker.cancel_event.set()
+        for view_name in ("separation_view", "rvc_view"):
+            view = getattr(self, view_name, None)
+            if view is not None and getattr(view, "_worker", None) is not None:
+                view._worker.cancel()
         if self.setup_view is not None:
             self.setup_view.cancel_and_cleanup()
         else:

@@ -1008,5 +1008,30 @@ class TestMultiVoiceDiscovery(unittest.TestCase):
         self.assertEqual(name, "老屋离我愈远了；故乡的山_小栗帽_20261224_235016.wav")
 
 
+class TestRvcModelRepository(unittest.TestCase):
+    def test_scan_subdirs_and_loose_pth_files(self):
+        from mambotts.domain.rvc_repo import RvcModelRepository
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rvc_dir = os.path.join(tmp, "rvc_models")
+            os.makedirs(os.path.join(rvc_dir, "小栗帽"), exist_ok=True)
+            with open(os.path.join(rvc_dir, "小栗帽", "uma-oguri.pth"), "wb") as fh:
+                fh.write(b"p")
+            with open(os.path.join(rvc_dir, "小栗帽", "oguri.index"), "wb") as fh:
+                fh.write(b"i")
+            with open(os.path.join(rvc_dir, "曼波.pth"), "wb") as fh:
+                fh.write(b"m")
+            os.makedirs(os.path.join(rvc_dir, "空文件夹"), exist_ok=True)
+
+            repo = RvcModelRepository(tmp)
+            models = repo.scan()
+            self.assertEqual([m.name for m in models], ["小栗帽", "曼波"])
+            self.assertTrue(models[0].pth_path.endswith("uma-oguri.pth"))
+            self.assertTrue(models[0].index_path.endswith("oguri.index"))
+            self.assertEqual(models[1].index_path, "")
+            self.assertEqual(repo.get("小栗帽").name, "小栗帽")
+            self.assertEqual(repo.get("不存在").name, "小栗帽")
+
+
 if __name__ == "__main__":
     unittest.main()

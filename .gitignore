@@ -4,6 +4,8 @@ release/
 engine_temp/
 GPT-SoVITS/
 models/
+rvc_base/
+rvc_models/
 config.json
 history.json
 __pycache__/

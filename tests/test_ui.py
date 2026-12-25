@@ -1414,6 +1414,20 @@ class TestMultiVoiceUI(unittest.TestCase):
                 self.assertEqual(window.voice_combo.count(), 3)
                 self.assertEqual(window._selected_voice_id(), "custom:小栗帽")
 
+                # Mode switching across TTS / Separation / RVC tabs & handoff
+                window._switch_studio_mode(1)
+                self.assertEqual(window.mode_stack.currentIndex(), 1)
+                self.assertTrue(window._mode_buttons[1].isChecked())
+                window._on_send_separation_to_rvc(
+                    os.path.join(tmp, "song_人声.wav"),
+                    os.path.join(tmp, "song_伴奏.wav"),
+                )
+                self.assertEqual(window.mode_stack.currentIndex(), 2)
+                self.assertTrue(window.rvc_view.vocals_edit.text().endswith("song_人声.wav"))
+                self.assertTrue(window.rvc_view.inst_edit.text().endswith("song_伴奏.wav"))
+                window._switch_studio_mode(0)
+                self.assertEqual(window.mode_stack.currentIndex(), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -211,6 +211,42 @@ QFrame#TopBar {{
     background: {t['bg']};
     border: none;
 }}
+QFrame#ModeSwitchBar {{
+    background: {t['recessed']};
+    border: 1px solid {t['border']};
+    border-radius: 15px;
+}}
+QPushButton#ModeTabBtn {{
+    background: transparent;
+    color: {t['muted']};
+    border: none;
+    border-radius: 12px;
+    padding: 0 14px;
+    font-size: 13px;
+    font-weight: 500;
+}}
+QPushButton#ModeTabBtn:hover {{
+    color: {t['text']};
+}}
+QPushButton#ModeTabBtn:checked {{
+    background: {t['paper']};
+    color: {t['text']};
+    border: 1px solid {t['border_card']};
+    font-weight: 600;
+}}
+QSpinBox {{
+    background: {t['paper']};
+    color: {t['text']};
+    border: 1px solid {t['border_card']};
+    border-radius: 8px;
+    padding: 0 8px;
+}}
+QSpinBox:hover {{
+    border-color: {t['border_hover']};
+}}
+QSpinBox:focus {{
+    border: 1px solid {t['border_active']};
+}}
 QFrame#EnginePill {{
     background: {t['paper']};
     border: 1px solid {t['border_card']};
