@@ -6,6 +6,7 @@ GPT-SoVITS/
 models/
 rvc_base/
 rvc_models/
+uvr_models/
 config.json
 history.json
 __pycache__/
